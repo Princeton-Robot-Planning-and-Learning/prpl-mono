@@ -15,8 +15,8 @@ from prpl_utils.real_sim import Perceiver, PlanExecutor, Runner
 class _CountingRealEnv(gymnasium.Env[int, int]):
     """A toy env whose obs is a counter incremented on every step."""
 
-    observation_space: spaces.Discrete = spaces.Discrete(1_000_000)
-    action_space: spaces.Discrete = spaces.Discrete(1_000_000)
+    observation_space: spaces.Space[Any] = spaces.Discrete(1_000_000)
+    action_space: spaces.Space[Any] = spaces.Discrete(1_000_000)
 
     def __init__(self, max_steps: int = 5) -> None:
         self._t = 0
