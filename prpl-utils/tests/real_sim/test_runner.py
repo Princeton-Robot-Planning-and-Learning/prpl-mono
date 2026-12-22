@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import gymnasium
+import numpy as np
 import pytest
 from gymnasium import spaces
 
@@ -12,53 +13,55 @@ from prpl_utils.planning_agent import PlanningAgent
 from prpl_utils.real_sim import Perceiver, PlanExecutor, Runner
 
 
-class _CountingRealEnv(gymnasium.Env[int, int]):
+class _CountingRealEnv(gymnasium.Env[np.int64, np.int64]):
     """A toy env whose obs is a counter incremented on every step."""
 
-    observation_space: spaces.Space[Any] = spaces.Discrete(1_000_000)
-    action_space: spaces.Space[Any] = spaces.Discrete(1_000_000)
+    observation_space: spaces.Discrete[np.int64] = spaces.Discrete(1_000_000)
+    action_space: spaces.Discrete[np.int64] = spaces.Discrete(1_000_000)
 
     def __init__(self, max_steps: int = 5) -> None:
         self._t = 0
         self._max_steps = max_steps
-        self.last_real_action: int | None = None
-        self.all_real_actions: list[int] = []
+        self.last_real_action: np.int64 | None = None
+        self.all_real_actions: list[np.int64] = []
 
     def reset(
         self,
         *,
         seed: int | None = None,
         options: dict[str, Any] | None = None,
-    ) -> tuple[int, dict[str, Any]]:
+    ) -> tuple[np.int64, dict[str, Any]]:
         super().reset(seed=seed)
         del options
         self._t = 0
         self.last_real_action = None
         self.all_real_actions = []
-        return self._t, {}
+        return np.int64(self._t), {}
 
-    def step(self, action: int) -> tuple[int, float, bool, bool, dict[str, Any]]:
+    def step(
+        self, action: np.int64
+    ) -> tuple[np.int64, float, bool, bool, dict[str, Any]]:
         self.last_real_action = action
         self.all_real_actions.append(action)
         self._t += 1
         terminated = self._t >= self._max_steps
-        return self._t, 1.0, terminated, False, {"t": self._t}
+        return np.int64(self._t), 1.0, terminated, False, {"t": self._t}
 
     def render(self) -> None:
         """No-op renderer for this toy env."""
         return None
 
 
-class _PassThroughPerceiver(Perceiver[int, int]):
+class _PassThroughPerceiver(Perceiver[np.int64, int]):
     """Sim state is just the real obs (so we can trace it end-to-end)."""
 
-    def reset(self, obs: int, info: dict[str, Any]) -> int:
+    def reset(self, obs: np.int64, info: dict[str, Any]) -> int:
         del info
-        return obs
+        return int(obs)
 
-    def step(self, obs: int, info: dict[str, Any]) -> int:
+    def step(self, obs: np.int64, info: dict[str, Any]) -> int:
         del info
-        return obs
+        return int(obs)
 
 
 class _FixedPlanAgent(PlanningAgent[int, int, int]):
@@ -80,7 +83,7 @@ class _FixedPlanAgent(PlanningAgent[int, int, int]):
         self.update_calls.append((obs, reward, done))
 
 
-class _OnePerTickExecutor(PlanExecutor[int, int, int]):
+class _OnePerTickExecutor(PlanExecutor[int, np.int64, int]):
     """One real-env tick per trajectory entry; real action = state + sim_action."""
 
     def __init__(self) -> None:
@@ -91,18 +94,18 @@ class _OnePerTickExecutor(PlanExecutor[int, int, int]):
         self._trajectory = list(trajectory)
         self._index = 0
 
-    def step(self, sim_state: int) -> tuple[int, int]:
+    def step(self, sim_state: int) -> tuple[np.int64, int]:
         _, sim_action = self._trajectory[self._index]
         real_action = sim_state + sim_action
         self._index += 1
-        return real_action, sim_action
+        return np.int64(real_action), sim_action
 
     def done(self, sim_state: int) -> bool:
         del sim_state
         return self._index >= len(self._trajectory)
 
 
-class _SettleExecutor(PlanExecutor[int, int, int]):
+class _SettleExecutor(PlanExecutor[int, np.int64, int]):
     """Two ticks per trajectory entry, to exercise repeated current_sim_action."""
 
     def __init__(self) -> None:
@@ -115,13 +118,13 @@ class _SettleExecutor(PlanExecutor[int, int, int]):
         self._index = 0
         self._ticks_on_index = 0
 
-    def step(self, sim_state: int) -> tuple[int, int]:
+    def step(self, sim_state: int) -> tuple[np.int64, int]:
         _, sim_action = self._trajectory[self._index]
         self._ticks_on_index += 1
         if self._ticks_on_index >= 2:
             self._index += 1
             self._ticks_on_index = 0
-        return sim_state + sim_action, sim_action
+        return np.int64(sim_state + sim_action), sim_action
 
     def done(self, sim_state: int) -> bool:
         del sim_state
@@ -257,16 +260,16 @@ def test_runner_empty_trajectory_is_noop() -> None:
 def test_runner_on_step_hook_fires_per_inner_tick() -> None:
     """on_step is invoked once per real-env tick with the threaded action context."""
     real_env = _CountingRealEnv(max_steps=10)
-    seen: list[tuple[int, int, int, float, bool, bool]] = []
+    seen: list[tuple[int, int, np.int64, float, bool, bool]] = []
 
-    class _RecordingRunner(Runner[int, int, int, int]):
+    class _RecordingRunner(Runner[np.int64, np.int64, int, int]):
         """A Runner that records every on_step call for inspection."""
 
         def on_step(
             self,
             state: int,
             sim_action: int,
-            real_action: int,
+            real_action: np.int64,
             reward: float,
             terminated: bool,
             truncated: bool,
