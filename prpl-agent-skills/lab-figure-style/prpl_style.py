@@ -38,20 +38,29 @@ mpl.rcParams.update(
 )
 
 
-def band(ax: plt.Axes, x: np.ndarray, runs: np.ndarray, color: str, label: str) -> None:
-    """Mean line with a one-standard-error band, labeled at its right end.
+def band(
+    ax: plt.Axes,
+    x: np.ndarray,
+    runs: np.ndarray,
+    color: str,
+    label: str,
+    *,
+    direct_label: bool = True,
+) -> None:
+    """Mean line with a one-standard-error band and optional right-end label.
 
     The shape of runs is (n_seeds, len(x)).
     """
     mean = runs.mean(0)
     se = runs.std(0, ddof=1) / len(runs) ** 0.5
-    ax.plot(x, mean, color=color)
+    ax.plot(x, mean, color=color, label=label)
     ax.fill_between(x, mean - se, mean + se, color=color, alpha=0.2, lw=0)
-    ax.annotate(
-        label,
-        (x[-1], mean[-1]),
-        xytext=(4, 0),
-        textcoords="offset points",
-        color=color,
-        va="center",
-    )
+    if direct_label:
+        ax.annotate(
+            label,
+            (x[-1], mean[-1]),
+            xytext=(4, 0),
+            textcoords="offset points",
+            color=color,
+            va="center",
+        )

@@ -2,6 +2,8 @@
 
 Run from anywhere: python line_plot.py
 Needs numpy and matplotlib. The curves are random numbers, not results.
+Use right-end labels for well-separated curves. If the labels overlap,
+set direct_labels = False to use a standard legend.
 """
 
 import sys
@@ -25,10 +27,13 @@ methods = [
     ("Baseline C", BASELINES[2], 30),
 ]
 
+direct_labels = True
 fig, ax = plt.subplots(figsize=(COLUMN, 2.0))
 for name, color, rate in methods:
     runs = 100 * (1 - np.exp(-x / rate)) + rng.normal(0, 5, (seeds, len(x)))
-    band(ax, x, np.clip(runs, 0, 100), color, name)
+    band(ax, x, np.clip(runs, 0, 100), color, name, direct_label=direct_labels)
+if not direct_labels:
+    ax.legend(loc="lower right")
 
 ax.set(
     xlabel="Human resets (#)",
@@ -41,9 +46,10 @@ ax.set(
 ax.text(
     0.98,
     0.04,
-    "placeholder: made-up data",
+    "PLACEHOLDER: MADE-UP DATA",
     transform=ax.transAxes,
     ha="right",
+    fontweight="bold",
     color="#555555",
 )
 
