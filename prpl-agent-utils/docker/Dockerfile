@@ -13,7 +13,9 @@
 # Runtime bind-mounts (see sandbox.py):
 #   -v <sandbox_dir>:/sandbox                        writable working directory
 #   -v <sandbox_dir>/.agent_sessions:/home/node/.claude/projects
-#                                                    persistent CLI sessions
+#                                                    Claude Code sessions
+#   -v <sandbox_dir>/.agent_sessions/codex:/home/node/.codex/sessions
+#                                                    Codex sessions
 
 FROM node:20
 
@@ -21,7 +23,7 @@ ARG TZ
 ENV TZ="$TZ"
 
 ARG CLAUDE_CODE_VERSION=latest
-ARG CODEX_VERSION=0.180.0
+ARG CODEX_VERSION=0.153.4
 
 # Remap the node user's UID/GID to match the host's at build time so that
 # bind-mounted host files are readable/writable inside the container without
@@ -73,8 +75,8 @@ COPY init-firewall.sh /usr/local/bin/init-firewall.sh
 RUN chmod 0755 /usr/local/bin/init-firewall.sh
 
 # Config directories for the node user.
-RUN mkdir -p /home/node/.claude \
-    && chown -R node:node /home/node/.claude
+RUN mkdir -p /home/node/.claude /home/node/.codex \
+    && chown -R node:node /home/node/.claude /home/node/.codex
 
 # Entrypoint: init firewall → drop privileges → exec the agent CLI.
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh

@@ -2,8 +2,7 @@
 
 Adapted from the robocode project. A sandbox is a persistent host directory that an
 agent works in. It is a git repository so the agent's changes are recorded.
-Claude Code stores its session state in the sandbox. Codex uses a private
-temporary directory for each agent.
+Each agent stores its CLI sessions under the sandbox directory.
 """
 
 from __future__ import annotations
@@ -152,7 +151,12 @@ def setup_sandbox_dir(
 def commit_sandbox_changes(sandbox_dir: Path, message: str) -> None:
     """Commit any uncommitted changes in the sandbox so nothing is lost."""
     sandbox = str(sandbox_dir)
-    subprocess.run(["git", "add", "-A"], cwd=sandbox, capture_output=True, check=False)
+    subprocess.run(
+        ["git", "add", "-A", "--", ".", ":(exclude).agent_sessions"],
+        cwd=sandbox,
+        capture_output=True,
+        check=False,
+    )
     # --porcelain check avoids a no-op commit.
     status = subprocess.run(
         ["git", "status", "--porcelain"],

@@ -12,9 +12,12 @@ from __future__ import annotations
 import abc
 import json
 import logging
+import math
 import os
+import shutil
 import subprocess
 import tempfile
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import IO, Any
 
@@ -23,6 +26,9 @@ from prpl_agent_utils.claude_auth import (
     sandbox_claude_config,
 )
 from prpl_agent_utils.codex import CodexBackend, CodexPricing
+from prpl_agent_utils.codex_auth import sandbox_codex_sessions
+from prpl_agent_utils.codex_types import SandboxConfig
+from prpl_agent_utils.rate_limit import run_with_rate_limit_retry
 from prpl_agent_utils.sandbox import (
     DEFAULT_DOCKER_IMAGE,
     agent_subprocess_env,
@@ -77,12 +83,11 @@ class Agent(abc.ABC):
 
 
 class CodexAgent(Agent):
-    """Run Codex in Docker with a private conversation and a persistent workspace.
+    """Run a Robocode-style experiment in Docker for each query.
 
-    Each instance owns its own session directory. Only its exact thread ID
-    is resumed. Reset discards the session, retaining files in sandbox_dir.
-    The budget uses the configured rates and is checked after each model
-    response. A response can take a query over budget.
+    Use a separate directory for each trial. Automatic continuations and
+    subagents share the query's budget. Explicit follow-ups get a fresh
+    allowance in the same conversation. Reset clears the conversation.
     """
 
     def __init__(
@@ -90,56 +95,84 @@ class CodexAgent(Agent):
         sandbox_dir: Path,
         model: str = "gpt-6-astra",
         *,
-        reasoning_effort: str = "medium",
+        reasoning_effort: str = "high",
         system_prompt: str = "",
         init_files: dict[str, Path] | None = None,
         max_budget_usd_per_query: float = 5.0,
+        max_turns: int = 0,
         pricing: CodexPricing = CodexPricing(),
         timeout: float = 3600,
         docker_image: str = DEFAULT_DOCKER_IMAGE,
         extra_network_domains: tuple[str, ...] = (),
+        strict_firewall: bool = False,
+        host_port: int | None = None,
+        output_filename: str | None = None,
     ) -> None:
         super().__init__(sandbox_dir)
+        if max_budget_usd_per_query < 0 or not math.isfinite(max_budget_usd_per_query):
+            raise ValueError("Expected a finite nonnegative budget")
+        if timeout <= 0 or not math.isfinite(timeout) or max_turns < 0:
+            raise ValueError("Expected a positive timeout and nonnegative turn limit")
+        if host_port is not None and (
+            not strict_firewall or not 1 <= host_port <= 65535
+        ):
+            raise ValueError("host_port requires strict_firewall and a valid TCP port")
+        if output_filename and (
+            Path(output_filename).is_absolute() or ".." in Path(output_filename).parts
+        ):
+            raise ValueError("Expected an output path relative to the sandbox")
         self._init_files = dict(init_files or {})
-        self._backend = CodexBackend(
-            image=docker_image,
+        self._config = SandboxConfig(
+            sandbox_dir=sandbox_dir,
             model=model,
-            effort=reasoning_effort,
-            instructions=system_prompt,
-            domains=extra_network_domains,
-            pricing=pricing,
-            budget=max_budget_usd_per_query,
+            system_prompt=system_prompt,
+            max_budget_usd=max_budget_usd_per_query,
+            max_turns=max_turns,
+            docker_image=docker_image,
+            extra_network_domains=extra_network_domains,
+            strict_firewall=strict_firewall,
+            host_port=host_port,
             timeout=timeout,
+            output_filename=output_filename,
         )
-        self._thread: str | None = None
-        self._sessions: tempfile.TemporaryDirectory[str] | None = None
+        self._backend = CodexBackend(reasoning_effort=reasoning_effort, pricing=pricing)
+        self._resume = False
 
     def get_id(self) -> str:
-        return f"codex-{self._backend.model}"
+        return f"codex-{self._config.model}"
 
     def reset(self) -> None:
-        self._thread = None
-        if self._sessions is not None:
-            self._sessions.cleanup()
-            self._sessions = None
+        self._resume = False
+        if (self.sandbox_dir / ".agent_sessions" / "codex").exists():
+            shutil.rmtree(sandbox_codex_sessions(self.sandbox_dir))
 
     def query(self, prompt: str) -> AgentResponse:
-        setup_sandbox_dir(self._sandbox_dir, self._init_files, claude_hooks=False)
-        if self._sessions is None:
-            self._sessions = tempfile.TemporaryDirectory(prefix="prpl-codex-sessions-")
-        try:
-            result = self._backend.query(
-                self._sandbox_dir, Path(self._sessions.name), self._thread, prompt
-            )
-            commit_sandbox_changes(self._sandbox_dir, "auto-commit after agent query")
-        except BaseException:
-            self.reset()
-            raise
-        if result.metadata["is_error"]:
-            self.reset()
-        else:
-            self._thread = result.metadata["thread_id"]
-        return result
+        setup_sandbox_dir(self.sandbox_dir, self._init_files, claude_hooks=False)
+        config = replace(
+            self._config,
+            prompt=prompt,
+            resume_previous_session=self._resume,
+            follow_up=self._resume,
+        )
+        self._resume = False
+        result = run_with_rate_limit_retry(config, self._backend)
+        metrics = result.generation_metrics
+        assert metrics is not None
+        if not result.success:
+            raise RuntimeError(result.error or "Codex query failed")
+        self._resume = True
+        return AgentResponse(
+            result.text,
+            {
+                **asdict(metrics),
+                "thread_id": result.thread_id,
+                "is_error": False,
+                "stop_reason": metrics.stop_reason or "success",
+                "total_cost_usd": result.total_cost_usd,
+                "budget_spent_usd": self._backend.budget_spent_usd(),
+                "model_usage": {config.model: self._backend.query_usage()},
+            },
+        )
 
 
 class ClaudeCodeAgent(Agent):

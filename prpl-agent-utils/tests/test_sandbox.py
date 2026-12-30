@@ -102,3 +102,16 @@ def test_agent_subprocess_env(monkeypatch):
     assert "CLAUDECODE_FOO" not in env
     assert env["UNRELATED_VAR"] == "keep"
     assert env["EXTRA"] == "value"
+
+
+def test_git_excludes_session_logs(tmp_path):
+    """Session records stay untracked with a custom gitignore."""
+    (tmp_path / ".gitignore").write_text("*.pyc\n")
+    setup_sandbox_dir(tmp_path, {}, claude_hooks=False)
+    sessions = tmp_path / ".agent_sessions" / "codex"
+    sessions.mkdir(parents=True)
+    (sessions / "run.jsonl").write_text("private")
+    (tmp_path / "answer.py").write_text("print(42)")
+    commit_sandbox_changes(tmp_path, "save program")
+    files = subprocess.check_output(["git", "ls-files"], cwd=tmp_path, text=True)
+    assert "answer.py" in files and ".agent_sessions" not in files

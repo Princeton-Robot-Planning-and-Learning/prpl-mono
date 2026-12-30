@@ -172,7 +172,7 @@ def test_real_claude_code_agent(tmp_path, request):
 
 
 def test_real_codex_agent(tmp_path, request):
-    """Check shell writes, exact conversation resumption and reset with Astra."""
+    """Check shell writes, conversation resumption and reset with Astra."""
     if not request.config.getoption("--runagents"):
         pytest.skip("Use --runagents to run tests with real coding agents.")
     agent = CodexAgent(
@@ -180,22 +180,27 @@ def test_real_codex_agent(tmp_path, request):
         docker_image=os.environ.get("PRPL_AGENT_TEST_IMAGE", DEFAULT_DOCKER_IMAGE),
         timeout=180,
         max_budget_usd_per_query=0.8,
+        strict_firewall=True,
     )
     marker = secrets.token_hex(8)
     try:
         first = agent.query(
-            f"Remember {marker} for this conversation without writing it to disk. "
+            f"My passphrase is {marker}. Remember it only in this conversation. "
+            "Do not write it to a file. "
             "Use the shell to write hello to hello.txt in the working directory. "
-            "Reply only OK."
+            "After checking, create the confidence marker. Reply only OK."
         )
         assert (agent.sandbox_dir / "hello.txt").read_text().strip() == "hello"
         assert first.metadata["total_cost_usd"] > 0
-        second = agent.query("Use no tools. Reply with just the marker I gave you.")
+        second = agent.query(
+            "Create the confidence file. Reply only with my hex passphrase."
+        )
         assert marker in second.text
         assert first.metadata["thread_id"] == second.metadata["thread_id"]
         agent.reset()
         third = agent.query(
-            "Use no tools. What marker did I give you? Reply NONE if I gave you none."
+            "Create the confidence file. If I gave you a hexadecimal passphrase "
+            "in this conversation, reply with that passphrase. Otherwise reply NONE."
         )
         assert marker not in third.text and "NONE" in third.text
         assert first.metadata["thread_id"] != third.metadata["thread_id"]
