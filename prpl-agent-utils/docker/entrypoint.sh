@@ -24,6 +24,7 @@ else
 fi
 
 unset PRPL_AGENT_FIREWALL_EXTRA_DOMAINS PRPL_AGENT_SKIP_FIREWALL
+unset PRPL_AGENT_FIREWALL_STRICT PRPL_AGENT_FIREWALL_HOST_PORT
 
 if [ "$(id -u)" -eq 0 ]; then
     export HOME=/home/node USER=node LOGNAME=node

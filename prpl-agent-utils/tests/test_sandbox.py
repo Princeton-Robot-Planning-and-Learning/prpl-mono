@@ -2,6 +2,8 @@
 
 import subprocess
 
+import pytest
+
 from prpl_agent_utils.sandbox import (
     agent_subprocess_env,
     build_docker_run_cmd,
@@ -37,6 +39,18 @@ def test_setup_sandbox_dir(tmp_path):
     (sandbox_dir / "nested" / "dest.txt").write_text("edited")
     setup_sandbox_dir(sandbox_dir, {"nested/dest.txt": source})
     assert (sandbox_dir / "nested" / "dest.txt").read_text() == "edited"
+
+
+def test_setup_rejects_symlink_escape(tmp_path):
+    """A later query must not copy seed files through an agent-created link."""
+    sandbox = tmp_path / "sandbox"
+    setup_sandbox_dir(sandbox, {}, claude_hooks=False)
+    (sandbox / "data").symlink_to(tmp_path, target_is_directory=True)
+    source = tmp_path / "source"
+    source.write_text("seed")
+    with pytest.raises(ValueError, match="outside the sandbox"):
+        setup_sandbox_dir(sandbox, {"data/new": source}, claude_hooks=False)
+    assert not (tmp_path / "new").exists()
 
 
 def test_commit_sandbox_changes(tmp_path):
@@ -88,3 +102,16 @@ def test_agent_subprocess_env(monkeypatch):
     assert "CLAUDECODE_FOO" not in env
     assert env["UNRELATED_VAR"] == "keep"
     assert env["EXTRA"] == "value"
+
+
+def test_git_excludes_session_logs(tmp_path):
+    """Session records stay untracked with a custom gitignore."""
+    (tmp_path / ".gitignore").write_text("*.pyc\n")
+    setup_sandbox_dir(tmp_path, {}, claude_hooks=False)
+    sessions = tmp_path / ".agent_sessions" / "codex"
+    sessions.mkdir(parents=True)
+    (sessions / "run.jsonl").write_text("private")
+    (tmp_path / "answer.py").write_text("print(42)")
+    commit_sandbox_changes(tmp_path, "save program")
+    files = subprocess.check_output(["git", "ls-files"], cwd=tmp_path, text=True)
+    assert "answer.py" in files and ".agent_sessions" not in files

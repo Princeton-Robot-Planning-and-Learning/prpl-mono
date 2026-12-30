@@ -32,7 +32,7 @@ develop = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-prpl_agent_utils = ["py.typed"]
+prpl_agent_utils = ["py.typed", "codex_prompt.txt", "ROBOCODE_LICENSE"]
 
 [tool.black]
 line-length = 88

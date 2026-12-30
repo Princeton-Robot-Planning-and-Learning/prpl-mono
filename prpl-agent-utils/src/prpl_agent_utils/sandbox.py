@@ -1,9 +1,8 @@
 """Sandbox directory setup and Docker launch helpers.
 
 Adapted from the robocode project. A sandbox is a persistent host directory that an
-agent works in. It is a git repository so the agent's changes are recorded, and it
-carries the agent's session state (``.agent_sessions``, ``.agent_home``) so a
-conversation can be resumed across processes and containers.
+agent works in. It is a git repository so the agent's changes are recorded.
+Each agent stores its CLI sessions under the sandbox directory.
 """
 
 from __future__ import annotations
@@ -92,7 +91,9 @@ _SANDBOX_SETTINGS: dict = {
 }
 
 
-def setup_sandbox_dir(sandbox_dir: Path, init_files: dict[str, Path]) -> None:
+def setup_sandbox_dir(
+    sandbox_dir: Path, init_files: dict[str, Path], *, claude_hooks: bool = True
+) -> None:
     """Idempotently populate the sandbox: init files, git repo, write hook.
 
     ``init_files`` maps destination names (relative to the sandbox) to source paths
@@ -101,24 +102,33 @@ def setup_sandbox_dir(sandbox_dir: Path, init_files: dict[str, Path]) -> None:
     """
     sandbox_dir.mkdir(parents=True, exist_ok=True)
 
+    # A previous query may have left symlinks in the mounted workspace.
+    root = sandbox_dir.resolve()
+
+    def destination(name: str) -> Path:
+        path = sandbox_dir / name
+        if not path.resolve().is_relative_to(root):
+            raise ValueError(f"Path outside the sandbox: {name}")
+        return path
+
     for dest_name, source_path in init_files.items():
-        dest = sandbox_dir / dest_name
+        dest = destination(dest_name)
         if not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source_path, dest)
 
-    claude_dir = sandbox_dir / ".claude"
-    claude_dir.mkdir(exist_ok=True)
-    (claude_dir / "settings.json").write_text(
-        json.dumps(_SANDBOX_SETTINGS, indent=2) + "\n"
-    )
-    (claude_dir / "validate_sandbox.py").write_text(_VALIDATE_SANDBOX_SCRIPT)
+    if claude_hooks:
+        destination(".claude").mkdir(exist_ok=True)
+        destination(".claude/settings.json").write_text(
+            json.dumps(_SANDBOX_SETTINGS, indent=2) + "\n"
+        )
+        destination(".claude/validate_sandbox.py").write_text(_VALIDATE_SANDBOX_SCRIPT)
 
-    gitignore = sandbox_dir / ".gitignore"
+    gitignore = destination(".gitignore")
     if not gitignore.exists():
         gitignore.write_text(_SANDBOX_GITIGNORE)
 
-    if not (sandbox_dir / ".git" / "HEAD").exists():
+    if not destination(".git/HEAD").exists():
         subprocess.run(
             ["git", "init"],
             cwd=str(sandbox_dir),
@@ -141,7 +151,12 @@ def setup_sandbox_dir(sandbox_dir: Path, init_files: dict[str, Path]) -> None:
 def commit_sandbox_changes(sandbox_dir: Path, message: str) -> None:
     """Commit any uncommitted changes in the sandbox so nothing is lost."""
     sandbox = str(sandbox_dir)
-    subprocess.run(["git", "add", "-A"], cwd=sandbox, capture_output=True, check=False)
+    subprocess.run(
+        ["git", "add", "-A", "--", ".", ":(exclude).agent_sessions"],
+        cwd=sandbox,
+        capture_output=True,
+        check=False,
+    )
     # --porcelain check avoids a no-op commit.
     status = subprocess.run(
         ["git", "status", "--porcelain"],
@@ -198,14 +213,14 @@ def build_docker_run_cmd(
     auth_args: list[str],
     env_vars: dict[str, str],
     extra_network_domains: tuple[str, ...] = (),
+    *,
+    session_mount: tuple[Path, str] | None = None,
 ) -> list[str]:
     """Build the ``docker run`` prefix for one sandboxed agent query.
 
-    The sandbox directory is bind-mounted writable at ``/sandbox`` (the working
-    directory); everything else in the container is untouchable by the agent. The
-    NET_ADMIN/NET_RAW capabilities are required by the firewall the entrypoint
-    installs. The CLI session store is bind-mounted from the sandbox so a later
-    query can ``--continue`` the conversation in a fresh container.
+    The working directory is mounted at ``/sandbox``. The entrypoint uses
+    NET_ADMIN and NET_RAW to install the firewall before dropping privileges.
+    The session mount defaults to Claude Code's project store.
     """
     container_name = f"prpl-agent-sandbox-{uuid.uuid4().hex[:8]}"
     cmd = [
@@ -225,12 +240,15 @@ def build_docker_run_cmd(
             f"PRPL_AGENT_FIREWALL_EXTRA_DOMAINS={','.join(extra_network_domains)}",
         ]
     cmd += auth_args
-    sessions_dir = sandbox_claude_session_store(sandbox_dir)
+    sessions_dir, target = session_mount or (
+        sandbox_claude_session_store(sandbox_dir),
+        "/home/node/.claude/projects",
+    )
     cmd += [
         "-v",
         f"{sandbox_dir.resolve()}:/sandbox",
         "-v",
-        f"{sessions_dir.resolve()}:/home/node/.claude/projects",
+        f"{sessions_dir.resolve()}:{target}",
         "-w",
         "/sandbox",
         image,
