@@ -16,6 +16,45 @@ from an LLM query:
 
 Much of the sandbox machinery descends from the robocode project.
 
+## Text completions
+
+Use `ClaudeCodeClient` for a text-only conversation. Each client starts with an
+empty working directory and private, temporary Claude state. Use one client
+per independent trial. There is no Docker requirement for text completions.
+
+```python
+from prpl_agent_utils import ClaudeCodeClient
+
+messages = [{"role": "user", "content": "Write a Python function that adds two numbers."}]
+with ClaudeCodeClient(model="sonnet") as client:
+    reply = client.complete(messages, timeout=120)
+    messages.append({"role": "assistant", "content": reply.text})
+    messages.append({"role": "user", "content": "Add type annotations."})
+    revised = client.complete(messages, timeout=120)
+    print(revised.text, revised.usage)
+```
+
+Only an exact continuation resumes the previous session by ID. Repeating a
+sample or changing the history starts a fresh session. When a new session
+starts with multiple messages, the CLI receives their role-labelled text.
+Exiting the context removes the temporary home and transcripts. The client
+runs Claude Code in safe mode with auto memory, built-in tools, slash
+commands and MCP tools disabled. Claude Code can still add system context.
+Run any generated programs in a separate sandbox.
+
+The client uses Claude Code OAuth authentication or an explicitly supplied
+`endpoint=(url, token)` for a compatible server. It does not forward host API
+keys. A custom server receives only its own token. The CLI's `cost_usd` is a
+usage estimate. The client retries server failures only when the CLI reports
+zero cost. An optional `wait_for_reset` callback handles zero-cost usage
+limits when no overall timeout is set. A timeout discards the session.
+
+Run `pytest tests/test_completions.py` for offline tests. Add `--runagents` to
+make three real model requests that check within-trial recall and separation
+between trials. This opt-in test also checks that markers from instruction and
+memory files are absent from the CLI’s recorded requests. It needs a version
+that logs request blobs (tested with Claude Code 2.1.358).
+
 ## Usage Example
 
 Build the sandbox image once (requires Docker):
