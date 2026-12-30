@@ -5,7 +5,7 @@ description: House style for PRPL research line plots, such as learning curves a
 
 # PRPL line plots
 
-Read `examples/code/line_plot.py` before drawing. It uses `prpl_style.py` for the lab's fonts, colors and sizing. Copy the approach, not the synthetic data.
+Read `line_plot.py` before drawing. It uses `prpl_style.py` for the lab's fonts, colors and sizing. Copy the approach, not the synthetic data.
 
 - Use logged data for results. Keep the visible **PLACEHOLDER: MADE-UP DATA** watermark on any synthetic example, even if it looks realistic.
 - Draw at the final width: `COLUMN` (3.5 in) or `FULL` (7.1 in). Use 8 pt axis labels and at least 7 pt ticks. Save publication plots as vector PDFs.

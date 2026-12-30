@@ -1,19 +1,18 @@
 """Draws examples/line-plot-made-up-data.png. Copy this file to start your own plot.
 
-Run from anywhere: python line_plot.py
+Run from anywhere: python /path/to/lab-figure-style/line_plot.py
 Needs numpy and matplotlib. The curves are random numbers, not results.
 Use right-end labels for well-separated curves. If the labels overlap,
 set direct_labels = False to use a standard legend.
 """
 
-import sys
 from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1]))  # the folder that holds prpl_style.py
 from prpl_style import BASELINES, COLUMN, OURS, band, plt
+
+EXAMPLES = Path(__file__).resolve().parent / "examples"
 
 rng = np.random.default_rng(0)
 x = np.arange(21)
@@ -53,5 +52,5 @@ ax.text(
     color="#555555",
 )
 
-fig.savefig(HERE / "line_plot.pdf")  # for the paper
-fig.savefig(HERE / "line_plot.png", dpi=250)  # for slides and this folder
+fig.savefig(EXAMPLES / "line-plot-made-up-data.pdf")
+fig.savefig(EXAMPLES / "line-plot-made-up-data.png", dpi=250)
