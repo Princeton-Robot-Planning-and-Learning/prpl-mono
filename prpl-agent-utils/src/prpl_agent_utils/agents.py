@@ -22,6 +22,7 @@ from prpl_agent_utils.claude_auth import (
     get_claude_oauth_token,
     sandbox_claude_config,
 )
+from prpl_agent_utils.codex import CodexBackend, CodexPricing
 from prpl_agent_utils.sandbox import (
     DEFAULT_DOCKER_IMAGE,
     agent_subprocess_env,
@@ -73,6 +74,72 @@ class Agent(abc.ABC):
         fully fresh.
         """
         raise NotImplementedError("Override me!")
+
+
+class CodexAgent(Agent):
+    """Run Codex in Docker with a private conversation and a persistent workspace.
+
+    Each instance owns its own session directory. Only its exact thread ID
+    is resumed. Reset discards the session, retaining files in sandbox_dir.
+    The budget uses the configured rates and is checked after each model
+    response. A response can take a query over budget.
+    """
+
+    def __init__(
+        self,
+        sandbox_dir: Path,
+        model: str = "gpt-6-astra",
+        *,
+        reasoning_effort: str = "medium",
+        system_prompt: str = "",
+        init_files: dict[str, Path] | None = None,
+        max_budget_usd_per_query: float = 5.0,
+        pricing: CodexPricing = CodexPricing(),
+        timeout: float = 3600,
+        docker_image: str = DEFAULT_DOCKER_IMAGE,
+        extra_network_domains: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(sandbox_dir)
+        self._init_files = dict(init_files or {})
+        self._backend = CodexBackend(
+            image=docker_image,
+            model=model,
+            effort=reasoning_effort,
+            instructions=system_prompt,
+            domains=extra_network_domains,
+            pricing=pricing,
+            budget=max_budget_usd_per_query,
+            timeout=timeout,
+        )
+        self._thread: str | None = None
+        self._sessions: tempfile.TemporaryDirectory[str] | None = None
+
+    def get_id(self) -> str:
+        return f"codex-{self._backend.model}"
+
+    def reset(self) -> None:
+        self._thread = None
+        if self._sessions is not None:
+            self._sessions.cleanup()
+            self._sessions = None
+
+    def query(self, prompt: str) -> AgentResponse:
+        setup_sandbox_dir(self._sandbox_dir, self._init_files, claude_hooks=False)
+        if self._sessions is None:
+            self._sessions = tempfile.TemporaryDirectory(prefix="prpl-codex-sessions-")
+        try:
+            result = self._backend.query(
+                self._sandbox_dir, Path(self._sessions.name), self._thread, prompt
+            )
+            commit_sandbox_changes(self._sandbox_dir, "auto-commit after agent query")
+        except BaseException:
+            self.reset()
+            raise
+        if result.metadata["is_error"]:
+            self.reset()
+        else:
+            self._thread = result.metadata["thread_id"]
+        return result
 
 
 class ClaudeCodeAgent(Agent):

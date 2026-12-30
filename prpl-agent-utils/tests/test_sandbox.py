@@ -2,6 +2,8 @@
 
 import subprocess
 
+import pytest
+
 from prpl_agent_utils.sandbox import (
     agent_subprocess_env,
     build_docker_run_cmd,
@@ -37,6 +39,18 @@ def test_setup_sandbox_dir(tmp_path):
     (sandbox_dir / "nested" / "dest.txt").write_text("edited")
     setup_sandbox_dir(sandbox_dir, {"nested/dest.txt": source})
     assert (sandbox_dir / "nested" / "dest.txt").read_text() == "edited"
+
+
+def test_setup_rejects_symlink_escape(tmp_path):
+    """A later query must not copy seed files through an agent-created link."""
+    sandbox = tmp_path / "sandbox"
+    setup_sandbox_dir(sandbox, {}, claude_hooks=False)
+    (sandbox / "data").symlink_to(tmp_path, target_is_directory=True)
+    source = tmp_path / "source"
+    source.write_text("seed")
+    with pytest.raises(ValueError, match="outside the sandbox"):
+        setup_sandbox_dir(sandbox, {"data/new": source}, claude_hooks=False)
+    assert not (tmp_path / "new").exists()
 
 
 def test_commit_sandbox_changes(tmp_path):

@@ -3,13 +3,12 @@
 Coding agent utilities from the Princeton Robot Planning and Learning group.
 
 The main feature is a plug-and-play `Agent` interface, in the spirit of
-[prpl-llm-utils](../prpl-llm-utils), for running a general-purpose coding agent
-(currently Claude Code) inside a sandbox. Two properties distinguish an agent
-from an LLM query:
+[prpl-llm-utils](../prpl-llm-utils), for running Claude Code or Codex
+inside a sandbox. Both agents support the same workflow.
 
-- **Sandboxing.** By default, each query runs in a Docker container where the
-  only writable host path is the agent's sandbox directory and an in-container
-  firewall restricts network access to the Anthropic API, GitHub, and PyPI.
+- **Sandboxing.** By default, each query runs as an unprivileged user in a
+  fresh Docker container. The container mounts a working directory and CLI
+  state. A firewall restricts network access.
 - **Persistence.** The sandbox directory and the agent's conversation both
   persist between queries, so an agent can be created once and reused as a
   member of another class, with later queries building on earlier ones.
@@ -55,15 +54,61 @@ between trials. This opt-in test also checks that markers from instruction and
 memory files are absent from the CLI’s recorded requests. It needs a version
 that logs request blobs (tested with Claude Code 2.1.358).
 
-## Usage Example
+## Coding agents
 
-Build the sandbox image once (requires Docker):
+Build the shared image with Docker. Rebuild it if your image predates Codex support.
 
 ```bash
 bash docker/build.sh
 ```
 
-Then:
+### Codex
+
+Run `codex login` with ChatGPT on the host. The agent reads a file-backed login
+from `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`). It never falls back to
+API keys. Renew an expired login on the host.
+
+```python
+from pathlib import Path
+from prpl_agent_utils import CodexAgent
+
+agent = CodexAgent(Path("trial_01"), model="gpt-6-astra", reasoning_effort="medium")
+try:
+    reply = agent.query("Write a Python function in vowels.py that counts vowels.")
+    print(reply.text, reply.metadata["total_cost_usd"])
+    agent.query("Write a test and run it.")
+finally:
+    agent.reset()
+```
+
+Each instance resumes only its own thread. `reset()` deletes the conversation
+and keeps the workspace files. For independent trials, create a new agent and
+use a fresh directory for each one. The agent disables CLI memory, plugins,
+subagents and web search. It does not load your Codex configuration or sessions.
+Use `system_prompt` for developer instructions and `init_files` to seed the workspace.
+
+Codex runs only inside Docker. The container provides isolation, so the CLI's
+internal sandbox and interactive approvals are disabled. Use a trusted image
+and trusted workloads. Code in the container can read a temporary copy of the
+ChatGPT access token. The refresh token stays on the host.
+
+The image pins Codex CLI 0.180.0. The agent estimates each query's cost from
+unique response records in the CLI session log. The default `CodexPricing`
+uses Robocode's Astra rates of $10 per million uncached input tokens, $1 per
+million cached input tokens and $50 per million output tokens. Override
+`pricing` for other models. These estimates measure usage on a subscription.
+
+The default `max_budget_usd_per_query` is $5. Set it to zero to disable the
+limit. The agent checks usage after model responses, so a query can exceed
+its budget. A budget stop returns `stop_reason="budget"` in the metadata.
+A timeout (default 3,600 seconds) raises `TimeoutError`. Both discard the
+conversation and preserve files.
+
+Run `pytest tests/test_codex.py` for offline tests. To check file writes,
+conversation resumption and reset with three real Astra queries, run
+`pytest tests/test_agents.py -k real_codex_agent --runagents`.
+
+### Claude Code
 
 ```python
 from pathlib import Path
@@ -141,8 +186,8 @@ escapes are reported as known limitations rather than breaches.
 ## Requirements
 
 - Python 3.10+
-- The [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code), logged in
-- Docker (unless `use_docker=False`)
+- A login for the selected CLI (Claude Code or Codex)
+- Docker for Codex and for the default Claude Code sandbox
 
 ## Installation
 

@@ -21,6 +21,7 @@ ARG TZ
 ENV TZ="$TZ"
 
 ARG CLAUDE_CODE_VERSION=latest
+ARG CODEX_VERSION=0.180.0
 
 # Remap the node user's UID/GID to match the host's at build time so that
 # bind-mounted host files are readable/writable inside the container without
@@ -62,8 +63,9 @@ RUN mkdir -p /usr/local/share/npm-global \
 ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH="$PATH:/usr/local/share/npm-global/bin"
 
-# Claude Code CLI.
+# Agent CLIs.
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
+RUN npm install -g @openai/codex@${CODEX_VERSION} && codex --version
 
 # Firewall script — the root entrypoint runs this before permanently dropping
 # to the unprivileged node user.

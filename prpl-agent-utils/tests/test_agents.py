@@ -1,13 +1,16 @@
 """Tests for agents.py."""
 
 import json
+import os
+import secrets
 import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from prpl_agent_utils.agents import ClaudeCodeAgent
+from prpl_agent_utils.agents import ClaudeCodeAgent, CodexAgent
+from prpl_agent_utils.sandbox import DEFAULT_DOCKER_IMAGE
 
 # A stand-in for the Claude CLI: records its argv, appends the prompt to a file
 # in the working directory (to exercise sandbox persistence), and emits a
@@ -166,3 +169,35 @@ def test_real_claude_code_agent(tmp_path, request):
     response = agent.query("Write hello.txt containing exactly: hello world")
     assert (agent.sandbox_dir / "hello.txt").read_text().strip() == "hello world"
     assert response.text
+
+
+def test_real_codex_agent(tmp_path, request):
+    """Check shell writes, exact conversation resumption and reset with Astra."""
+    if not request.config.getoption("--runagents"):
+        pytest.skip("Use --runagents to run tests with real coding agents.")
+    agent = CodexAgent(
+        tmp_path / "sandbox",
+        docker_image=os.environ.get("PRPL_AGENT_TEST_IMAGE", DEFAULT_DOCKER_IMAGE),
+        timeout=180,
+        max_budget_usd_per_query=0.8,
+    )
+    marker = secrets.token_hex(8)
+    try:
+        first = agent.query(
+            f"Remember {marker} for this conversation without writing it to disk. "
+            "Use the shell to write hello to hello.txt in the working directory. "
+            "Reply only OK."
+        )
+        assert (agent.sandbox_dir / "hello.txt").read_text().strip() == "hello"
+        assert first.metadata["total_cost_usd"] > 0
+        second = agent.query("Use no tools. Reply with just the marker I gave you.")
+        assert marker in second.text
+        assert first.metadata["thread_id"] == second.metadata["thread_id"]
+        agent.reset()
+        third = agent.query(
+            "Use no tools. What marker did I give you? Reply NONE if I gave you none."
+        )
+        assert marker not in third.text and "NONE" in third.text
+        assert first.metadata["thread_id"] != third.metadata["thread_id"]
+    finally:
+        agent.reset()
